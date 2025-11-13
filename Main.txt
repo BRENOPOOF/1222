@@ -1,0 +1,370 @@
+pcall(function()
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local ReplicatedStorage = game:GetService("ReplicatedStorage")
+    local Workspace = game:GetService("Workspace")
+
+    local player = Players.LocalPlayer
+    local character = player.Character or player.CharacterAdded:Wait()
+    local humanoid = character:WaitForChild("Humanoid")
+    local lastPosition = character.PrimaryPart and character.PrimaryPart.Position or Vector3.new()
+
+    player.CharacterAdded:Connect(function(newCharacter)
+        character = newCharacter
+        humanoid = newCharacter:WaitForChild("Humanoid")
+        lastPosition = character.PrimaryPart and character.PrimaryPart.Position or Vector3.new()
+    end)
+
+    local Settings = {["Stop On Move"]=true, ["Fade In"]=0.1, ["Fade Out"]=0.1, ["Weight"]=1, ["Speed"]=1, ["Time Position"]=0}
+    local EmoteIDs = {idle="135425213693488", walk="121350640829746", run="121350640829746", jump="104108770420406"}
+    local TOOL1_NAME = "Tubers 93"
+    local TOOL1_IMAGE = "rbxassetid://7447690378"
+    local TOOL1_AUDIO = 103215672097028
+    local TOOL1_ANIM = "117254600864069"
+    local TOOL2_NAME = "Ativar/desativar animação"
+
+    local CurrentTrack = nil
+    local CurrentTracks = {}
+    local lastState = "idle"
+    local stateTime = 0
+    local isSystemActive = false
+    local isToolAnimationPlaying = false
+
+    local function LoadTrack(id)
+        if CurrentTrack then CurrentTrack:Stop(Settings["Fade Out"]) end
+        local anim = Instance.new("Animation")
+        anim.AnimationId = "rbxassetid://"..id
+        local track = humanoid:LoadAnimation(anim)
+        track.Priority = Enum.AnimationPriority.Action4
+        track:Play(Settings["Fade In"], Settings["Weight"], Settings["Speed"])
+        CurrentTrack = track
+        return track
+    end
+
+    local function LoadEmoteTrack(id, trackName)
+        if CurrentTracks[trackName] then
+            CurrentTracks[trackName]:Stop(Settings["Fade Out"])
+            CurrentTracks[trackName] = nil
+        end
+        local anim = Instance.new("Animation")
+        anim.AnimationId = "rbxassetid://"..id
+        anim.Name = "EmoteMovement_"..trackName
+        local track = humanoid:LoadAnimation(anim)
+        track.Priority = Enum.AnimationPriority.Action
+        track:Play(Settings["Fade In"], Settings["Weight"], Settings["Speed"])
+        track.Looped = trackName ~= "jump"
+        CurrentTracks[trackName] = track
+        return track
+    end
+
+    local function detectMovementState()
+        if not humanoid then return "idle" end
+        local moveDir = humanoid.MoveDirection
+        local walkSpeed = humanoid.WalkSpeed
+        local jumpState = humanoid:GetState()
+        if jumpState==Enum.HumanoidStateType.Jumping or jumpState==Enum.HumanoidStateType.Freefall then
+            return "jump"
+        elseif moveDir.Magnitude>0.1 then
+            return walkSpeed>=20 and "run" or "walk"
+        else
+            return "idle"
+        end
+    end
+
+    local function updateEmoteMovement()
+        if not isSystemActive or isToolAnimationPlaying then return end
+        local currentTime = tick()
+        local newState = detectMovementState()
+        if newState ~= lastState and (currentTime - stateTime) > 0.3 then
+            if CurrentTracks[lastState] and CurrentTracks[lastState].IsPlaying then
+                CurrentTracks[lastState]:Stop(Settings["Fade Out"])
+            end
+            if EmoteIDs[newState] then
+                LoadEmoteTrack(EmoteIDs[newState], newState)
+            end
+            lastState = newState
+            stateTime = currentTime
+        end
+    end
+
+    local function playTool1Once()
+        if CurrentTrack and CurrentTrack.IsPlaying then CurrentTrack:Stop(0.1) end
+        for _, track in pairs(CurrentTracks) do
+            if track and track.IsPlaying then track:Stop(0.1) end
+        end
+        for _, track in pairs(humanoid:GetPlayingAnimationTracks()) do
+            track:Stop(0.1)
+        end
+
+        isToolAnimationPlaying = true
+        isSystemActive = false
+
+        local anim = Instance.new("Animation")
+        anim.AnimationId = "rbxassetid://"..TOOL1_ANIM
+        local track = humanoid:LoadAnimation(anim)
+        track.Priority = Enum.AnimationPriority.Action
+        track.Looped = false
+        track:Play(0.1,1,1)
+        track.Stopped:Connect(function()
+            isToolAnimationPlaying = false
+            isSystemActive = true
+            lastState = ""
+            CurrentTracks = {}
+            print("▶ Sistema de emotes reativado após Tool1")
+        end)
+    end
+
+    local tool1 = Instance.new("Tool")
+    tool1.Name = TOOL1_NAME
+    tool1.RequiresHandle = false
+    tool1.CanBeDropped = false
+    tool1.TextureId = TOOL1_IMAGE
+    tool1.Parent = player.Backpack
+
+    tool1.Activated:Connect(function()
+        local sound = Instance.new("Sound")
+        sound.SoundId = "rbxassetid://"..TOOL1_AUDIO
+        sound.Volume = 1
+        sound.Parent = character:FindFirstChild("HumanoidRootPart") or character:WaitForChild("Head")
+        sound:Play()
+        sound.Ended:Connect(function() sound:Destroy() end)
+        playTool1Once()
+    end)
+
+    local tool2 = Instance.new("Tool")
+    tool2.Name = TOOL2_NAME
+    tool2.RequiresHandle = false
+    tool2.CanBeDropped = false
+    tool2.Parent = player.Backpack
+
+    tool2.Activated:Connect(function()
+        if isSystemActive then
+            isSystemActive = false
+            for _, track in pairs(CurrentTracks) do
+                if track and track.IsPlaying then track:Stop(0.1) end
+            end
+            CurrentTracks = {}
+            print("🛑 Sistema de emotes pausado!")
+        else
+            isSystemActive = true
+            lastState = ""
+            print("▶ Sistema de emotes reativado!")
+        end
+    end)
+
+    local config = {
+        bodyParts = {86500008,86500036,86500054,86500078,86500064,86498048},
+        bodyColor = "Institutional white",
+        accessories = {4085923851,63690008},
+        pants = 144076760,
+        shirt = 138121234806572
+    }
+
+    local function executeCommand(remoteName, methodType, args)
+        pcall(function()
+            local remote = ReplicatedStorage.Remotes:FindFirstChild(remoteName)
+            if remote then
+                if methodType=="InvokeServer" then
+                    remote:InvokeServer(unpack(args))
+                elseif methodType=="FireServer" then
+                    remote:FireServer(unpack(args))
+                end
+                print("✅ "..remoteName.." executado com sucesso!")
+            else
+                print("❌ Remote "..remoteName.." não encontrado!")
+            end
+        end)
+    end
+
+    print("🎨 Iniciando customização de avatar...")
+    wait(0.5)
+    executeCommand("ChangeCharacterBody","InvokeServer",{config.bodyParts})
+    wait(1)
+    executeCommand("ChangeBodyColor","FireServer",{config.bodyColor})
+    wait(1)
+    for _, accessoryID in ipairs(config.accessories) do
+        executeCommand("Wear","InvokeServer",{accessoryID})
+        wait(0.5)
+    end
+    wait(1)
+    executeCommand("WearPants","InvokeServer",{config.pants})
+    wait(1)
+    executeCommand("WearShirt","InvokeServer",{config.shirt})
+    wait(1)
+    print("🎉 Customização de avatar completa!")
+
+    RunService.Heartbeat:Connect(updateEmoteMovement)
+
+    player.CharacterAdded:Connect(function(newChar)
+        character = newChar
+        humanoid = newChar:WaitForChild("Humanoid")
+        lastPosition = character.PrimaryPart and character.PrimaryPart.Position or Vector3.new()
+        wait(3)
+        if isSystemActive then
+            print("🔄 Reaplicando sistema após respawn...")
+        end
+    end)
+
+    wait(2)
+    isSystemActive = true
+    print("✅ Sistema de Emotes Carregado! Tool1: Tubers 93 | Tool2: Toggle Emotes")
+
+    -- Sistema Tridente Dogger
+    local Players = game:GetService("Players")
+    local ReplicatedStorage = game:GetService("ReplicatedStorage")
+    local RunService = game:GetService("RunService")
+
+    local player = Players.LocalPlayer
+
+    -- Sistema de Bug Player
+    local buggedPlayers = {}
+    local bugConnections = {}
+
+    local function bugPlayer(targetPlayer)
+        local Remote = ReplicatedStorage:FindFirstChild("RE") and ReplicatedStorage.RE:FindFirstChild("1Gu1n")
+        if not Remote then return end
+        if not targetPlayer or not targetPlayer.Character then return end
+        
+        local playerName = targetPlayer.Name
+        if buggedPlayers[playerName] then
+            if bugConnections[playerName] then
+                bugConnections[playerName]:Disconnect()
+                bugConnections[playerName] = nil
+            end
+            buggedPlayers[playerName] = nil
+            return
+        end
+        
+        buggedPlayers[playerName] = true
+        bugConnections[playerName] = RunService.Stepped:Connect(function()
+            local target = Players:FindFirstChild(playerName)
+            if not target or not target.Character or not target.Character:FindFirstChild("HumanoidRootPart") then
+                if bugConnections[playerName] then
+                    bugConnections[playerName]:Disconnect()
+                    bugConnections[playerName] = nil
+                end
+                buggedPlayers[playerName] = nil
+                return
+            end
+            
+            local crazyVector = Vector3.new(
+                math.random(1e10000, 1e10000),
+                math.random(1e10000, 1e10000),
+                math.random(1e10000, 1e10000)
+            )
+            
+            local args = {
+                [1] = target.Character.HumanoidRootPart,
+                [2] = target.Character.HumanoidRootPart,
+                [3] = crazyVector,
+                [4] = target.Character.HumanoidRootPart.Position,
+                [5] = player.Backpack:FindFirstChild("Assault") and player.Backpack.Assault.GunScript_Local:FindFirstChild("MuzzleEffect"),
+                [6] = player.Backpack:FindFirstChild("Assault") and player.Backpack.Assault.GunScript_Local:FindFirstChild("HitEffect"),
+                [7] = 3000,
+                [8] = 3000,
+                [9] = { [1] = false },
+                [10] = {
+                    [1] = 10000,
+                    [2] = Vector3.new(3000, 3000, 3000),
+                    [3] = BrickColor.new(29),
+                    [4] = 0.05,
+                    [5] = Enum.Material.SmoothPlastic,
+                    [6] = 0.05
+                },
+                [11] = true,
+                [12] = false
+            }
+            
+            Remote:FireServer(unpack(args))
+        end)
+    end
+
+    local function getPlayerFromMouse(mouse)
+        local target = mouse.Target
+        if not target then return nil end
+        local character = target.Parent
+        while character and not character:FindFirstChild("Humanoid") do
+            character = character.Parent
+        end
+        if character and character:FindFirstChild("Humanoid") then
+            return Players:GetPlayerFromCharacter(character)
+        end
+        return nil
+    end
+
+    -- Tool Tridente Dogger
+    task.spawn(function()
+        local tool = Instance.new("Tool")
+        tool.Name = "faquinha"
+        tool.RequiresHandle = true
+        tool.CanBeDropped = true
+
+        local handle = Instance.new("Part")
+        handle.Name = "Handle"
+        handle.Size = Vector3.new(0.1, 0.1, 0.1)
+        handle.Massless = true
+        handle.Anchored = false
+        handle.CanCollide = false
+        handle.Transparency = 0.5
+        handle.Color = Color3.fromRGB(255, 0, 0)
+        local mesh = Instance.new("SpecialMesh", handle)
+        mesh.MeshType = Enum.MeshType.Sphere
+        mesh.Scale = Vector3.new(0.05, 0.05, 0.05)
+        handle.Parent = tool
+
+        tool.Equipped:Connect(function(mouse)
+            local character = tool.Parent
+            if character and character:FindFirstChild("Humanoid") and character.Humanoid.RigType == Enum.HumanoidRigType.R15 then
+                local args = {110237636389546}
+                ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Wear"):InvokeServer(unpack(args))
+                mouse.Button1Down:Connect(function()
+                    local humanoid = character:FindFirstChildOfClass("Humanoid")
+                    local animator = humanoid and humanoid:FindFirstChildOfClass("Animator")
+                    if animator then
+                        local anim = Instance.new("Animation")
+                        anim.AnimationId = "rbxassetid://2410679501"
+                        local track = animator:LoadAnimation(anim)
+                        track:Play()
+                    end
+                    local targetPlayer = getPlayerFromMouse(mouse)
+                    if targetPlayer and targetPlayer ~= player then
+                        bugPlayer(targetPlayer)
+                    end
+                end)
+            end
+        end)
+
+        tool.Unequipped:Connect(function()
+            local args = {110237636389546}
+            ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Wear"):InvokeServer(unpack(args))
+        end)
+
+        tool.Parent = player.Backpack
+    end)
+
+    Players.PlayerRemoving:Connect(function(leavingPlayer)
+        local playerName = leavingPlayer.Name
+        if bugConnections[playerName] then
+            bugConnections[playerName]:Disconnect()
+            bugConnections[playerName] = nil
+        end
+        if buggedPlayers[playerName] then
+            buggedPlayers[playerName] = nil
+        end
+    end)
+
+    player.Chatted:Connect(function(message)
+        if message:lower() == "/stopallbugs" then
+            for _, connection in pairs(bugConnections) do
+                if connection then connection:Disconnect() end
+            end
+            bugConnections = {}
+            buggedPlayers = {}
+        elseif message:lower() == "/buggedlist" then
+            local count = 0
+            for _ in pairs(buggedPlayers) do count = count + 1 end
+        end
+    end)
+
+    print("✅ Sistema Tubers carregado!")
+end)
